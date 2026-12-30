@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The race to Modane</title>
+<link rel="stylesheet" href="vendor-leaflet/leaflet.css">
+<style>
+  html, body { margin: 0; height: 100%; font-family: Georgia, serif; }
+  #map { width: 100%; height: 100%; min-height: 500px; background: #000; }
+  .stop-tip { max-width: 280px; white-space: normal; font: 14px/1.4 Georgia, serif; }
+  .stop-tip b { display: block; font-size: 15px; color: #32006e; }
+  .stop-tip .step { font: 11px sans-serif; color: #85754d; text-transform: uppercase; letter-spacing: .05em; }
+  .num { background: #fff; color: #000; border: 2px solid #fff; border-radius: 50%;
+         width: 22px; height: 22px; line-height: 18px; text-align: center; font: bold 12px sans-serif; }
+  .num.final { background: #b7a57a; border-color: #fff; width: 28px; height: 28px; line-height: 24px; font-size: 14px; }
+  .legend { background: #fff; padding: 8px 10px; font: 12px/1.7 sans-serif; border-radius: 4px; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+  .legend i { display: inline-block; width: 26px; height: 0; border-top: 3px dotted; vertical-align: middle; margin-right: 6px; }
+</style>
+</head>
+<body>
+<div id="map" role="application" aria-label="Map of the DAMIC-M detector's route from Denmark to the French Alps"></div>
+
+<script src="vendor-leaflet/leaflet.js"></script>
+<script>
+/* ---- EDIT CONTENT HERE -------------------------------------------------
+   approx:true = placeholder coordinates; confirm the real site before publishing.
+   Text in [BRACKETS] is still a placeholder from the draft copy. */
+const stops = [
+  { id: "dk1", n: 1, name: "Ingot growth, Denmark", latlng: [55.84, 12.07], approx: true,
+    text: "[DATE 2024]: the race begins. A [TKTK] company grows an ingot of ultrapure silicon." },
+  { id: "dk2", n: 2, name: "Underground storage, Denmark", latlng: [55.70, 12.45], approx: true,
+    text: "The finished ingot moves immediately to a nearby underground storage facility." },
+  { id: "uk1", n: 3, name: "Underground lab in a mineral mine, England", latlng: [54.553, -0.825], approx: false,
+    text: "The ingot sits in a chamber continuously flushed with nitrogen gas to keep radon at bay." },
+  { id: "uk2", n: 4, name: "Wafer company, Scotland", latlng: [55.95, -3.19], approx: true,
+    text: "The ingot is pressed into wafers." },
+  { id: "on", n: 5, name: "Underground lab, Ontario", latlng: [46.475, -81.187], approx: false,
+    text: "The wafers arrive by ship and rest in a nitrogen bath." },
+  { id: "qc", n: 6, name: "Microchip foundry, Quebec", latlng: [45.31, -72.65], approx: true,
+    text: "The wafers are made into camera sensors." },
+  { id: "mtl", n: 7, name: "Montreal", latlng: [45.50, -73.57], approx: false,
+    text: "The finished sensors travel by truck to Montreal, then on across Canada." },
+  { id: "van", n: 8, name: "Vancouver, Canada", latlng: [49.28, -123.12], approx: false,
+    text: "Sensors arrive after crossing three international borders; Chavarria picks them up for the drive to Seattle. In January 2025 the finished detector returns here and sits for weeks in customs limbo, waiting on French import paperwork." },
+  { id: "uw", n: 9, name: "University of Washington, Seattle", latlng: [47.655, -122.308], approx: false,
+    text: "Assembly begins in July 2024. Of 188 silicon sensors that arrived, many had defects. The completed detector is packed up in January 2025." },
+  { id: "fr", n: 10, name: "Modane, French Alps", latlng: [45.20, 6.67], approx: false, final: true,
+    text: "The detector arrives six weeks late and is installed under 5,000 feet of alpine rock, behind layers of shielding including lead from an 18th-century Spanish galleon." }
+];
+
+/* phase "parts" = 2024 component journey, "detector" = 2025 return trip.
+   bend: curve of the arc; sign flips which side it bows toward. */
+const legs = [
+  { from: "dk1", to: "dk2", phase: "parts", bend: 0.15, label: "Moved immediately" },
+  { from: "dk2", to: "uk1", phase: "parts", bend: -0.1, label: "To England" },
+  { from: "uk1", to: "uk2", phase: "parts", bend: 0.15, label: "To Scotland" },
+  { from: "uk2", to: "on",  phase: "parts", bend: -0.2, label: "By ship to Ontario" },
+  { from: "on",  to: "qc",  phase: "parts", bend: -0.2, label: "To the foundry in Quebec" },
+  { from: "qc",  to: "mtl", phase: "parts", bend: 0.3,  label: "Sensors by truck to Montreal" },
+  { from: "mtl", to: "van", phase: "parts", bend: -0.1, label: "Across Canada by truck" },
+  { from: "van", to: "uw",  phase: "parts", bend: -0.3, label: "Road trip to the UW" },
+  { from: "uw",  to: "van", phase: "detector", bend: -0.3, label: "January 2025: driven to Vancouver" },
+  { from: "van", to: "mtl", phase: "detector", bend: -0.1, label: "By truck to Montreal (after weeks stuck in Vancouver)" },
+  { from: "mtl", to: "fr",  phase: "detector", bend: 0.2,  label: "By ship to France, then to Modane" }
+];
+
+const phaseStyle = {
+  parts:    { color: "#ffffff", weight: 3, opacity: .95, dashArray: "1 8", lineCap: "round" },
+  detector: { color: "#d9c27a", weight: 3, opacity: .95, dashArray: "1 8", lineCap: "round" }
+};
+/* ------------------------------------------------------------------------ */
+
+const map = L.map("map", { scrollWheelZoom: false });
+L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", {
+  attribution: 'Tiles &copy; Esri, HERE, Garmin, OpenStreetMap contributors', maxZoom: 16
+}).addTo(map);
+
+const byId = Object.fromEntries(stops.map(s => [s.id, s]));
+
+// Quadratic bezier arc between two points.
+function arc(a, b, bend, steps = 50) {
+  const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const dx = b[1] - a[1], dy = b[0] - a[0];
+  const c = [mid[0] + dx * bend, mid[1] - dy * bend];
+  const pts = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps, u = 1 - t;
+    pts.push([u*u*a[0] + 2*u*t*c[0] + t*t*b[0], u*u*a[1] + 2*u*t*c[1] + t*t*b[1]]);
+  }
+  return pts;
+}
+
+const bounds = [];
+legs.forEach(leg => {
+  const pts = arc(byId[leg.from].latlng, byId[leg.to].latlng, leg.bend);
+  const st = phaseStyle[leg.phase];
+  const line = L.polyline(pts, st).addTo(map);
+  const hit = L.polyline(pts, { weight: 18, opacity: 0 }).addTo(map); // easy hover target
+  hit.bindTooltip(leg.label, { sticky: true });
+  hit.on("mouseover", () => line.setStyle({ weight: 6 }));
+  hit.on("mouseout", () => line.setStyle({ weight: st.weight }));
+  pts.forEach(p => bounds.push(p));
+});
+
+stops.forEach(s => {
+  const size = s.final ? 28 : 22;
+  const icon = L.divIcon({
+    className: "", iconSize: [size, size],
+    html: `<div class="num${s.final ? " final" : ""}">${s.n}</div>`
+  });
+  const html = `<div class="stop-tip"><span class="step">Stop ${s.n}</span><b>${s.name}</b>${s.text}</div>`;
+  L.marker(s.latlng, { icon, title: s.name, keyboard: true })
+    .addTo(map)
+    .bindTooltip(html, { direction: "top", offset: [0, -12] })
+    .bindPopup(html); // click/tap for touch devices
+});
+
+map.fitBounds(bounds, { padding: [30, 30] });
+
+const legend = L.control({ position: "bottomleft" });
+legend.onAdd = () => {
+  const d = L.DomUtil.create("div", "legend");
+  d.innerHTML = `<i style="border-color:#000"></i>2024: silicon to sensors<br>` +
+                `<i style="border-color:#b7a57a"></i>2025: detector to France<br>` +
+                `<span style="color:#666">Routes are illustrative</span>`;
+  return d;
+};
+legend.addTo(map);
+</script>
+</body>
+</html>
